@@ -5,6 +5,7 @@
   const LOGICAL_H = 540;
   const FIXED_DT = 1 / 60;
   const MAX_ACCUM = 0.25;
+  const PARTICLE_POOL_SIZE = 320;
   const GRID_COLS = 24;
   const GRID_ROWS = 13;
   const CELL_SIZE = 36;
@@ -52,7 +53,11 @@
     maxIntegrity: 3,
     timer: 75,
     loseReason: "",
+    energy: 100,
+    maxEnergy: 100,
+    energyRegen: 14,
     beamNarrowing: 0.5, // 0.0 (wide) -> 1.0 (narrow/focused)
+    beamIntensity: 0.8,
     selectedSeal: 0,
     seals: [
       { id: "focus", name: "Focus", key: "1", cooldown: 0, maxCooldown: 8, activeTimer: 0, color: "#38bdf8" },
@@ -102,7 +107,17 @@
     pulses: [],
     nodes: [],
     hazards: [],
-    particles: [],
+    particlePool: Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      maxLife: 1,
+      radius: 2,
+      color: "#38bdf8",
+    })),
     beamSegments: [],
   };
 
@@ -174,20 +189,24 @@
     G.beamNarrowing = clamp(G.beamNarrowing + delta, 0, 1);
   }
 
-  function spawnParticles(x, y, color, count, speed = 140) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const s = (0.3 + Math.random() * 0.7) * speed;
-      G.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * s,
-        vy: Math.sin(a) * s,
-        life: 0.35 + Math.random() * 0.35,
-        maxLife: 0.7,
-        radius: 1.5 + Math.random() * 2.5,
-        color,
-      });
+  function spawnParticles(x, y, color, count, speed = 140, baseAngle = 0, spread = Math.PI * 2) {
+    let spawned = 0;
+    const pool = G.particlePool;
+    for (let i = 0; i < pool.length && spawned < count; i++) {
+      const pt = pool[i];
+      if (pt.active) continue;
+      const a = baseAngle + (Math.random() - 0.5) * spread;
+      const s = (0.35 + Math.random() * 0.65) * speed;
+      pt.active = true;
+      pt.x = x;
+      pt.y = y;
+      pt.vx = Math.cos(a) * s;
+      pt.vy = Math.sin(a) * s;
+      pt.maxLife = 0.35 + Math.random() * 0.35;
+      pt.life = pt.maxLife;
+      pt.radius = 1.4 + Math.random() * 2.2;
+      pt.color = color;
+      spawned++;
     }
   }
 
@@ -294,15 +313,17 @@
     G.wave = 1;
     G.integrity = G.maxIntegrity;
     G.timer = 75;
+    G.energy = G.maxEnergy;
     G.loseReason = "";
     G.beamNarrowing = 0.5;
+    G.beamIntensity = 0.8;
     G.selectedSeal = 0;
     for (const s of G.seals) {
       s.cooldown = 0;
       s.activeTimer = 0;
     }
     G.history = [];
-    G.particles = [];
+    for (const pt of G.particlePool) pt.active = false;
     G.player.x = 190;
     G.player.y = LOGICAL_H * 0.5;
     G.player.angle = 0;
@@ -313,6 +334,10 @@
 
   function firePulse() {
     if (G.player.pulseCooldown > 0) return;
+    const energyCost = 6 + (1 - G.beamNarrowing) * 6 + G.beamIntensity * 4;
+    if (G.energy < energyCost) return;
+
+    G.energy -= energyCost;
     G.player.pulseCooldown = 0.22;
 
     const focusActive = G.seals[0].activeTimer > 0;
@@ -361,6 +386,13 @@
     const p = G.player;
     p.pulseCooldown = Math.max(0, p.pulseCooldown - dt);
     p.invuln = Math.max(0, p.invuln - dt);
+    G.energy = Math.min(G.maxEnergy, G.energy + G.energyRegen * dt);
+
+    // Emit realistic spreading particle beam from emitter
+    const spread = (1 - G.beamNarrowing) * 0.45 + 0.04;
+    const beamSpeed = 210 + G.beamIntensity * 180;
+    const emitCount = G.beamIntensity > 0.65 ? 2 : 1;
+    spawnParticles(G.emitter.x + 10, G.emitter.y, "#38bdf8", emitCount, beamSpeed, 0, spread);
 
     for (const s of G.seals) {
       s.cooldown = Math.max(0, s.cooldown - dt);
@@ -510,13 +542,15 @@
     G.time += dt;
     G.emitter.phase += dt * 3;
 
-    // Update particles in all states for visual polish
-    for (let i = G.particles.length - 1; i >= 0; i--) {
-      const pt = G.particles[i];
+    // Update pooled particles in-place (zero allocations)
+    const pool = G.particlePool;
+    for (let i = 0; i < pool.length; i++) {
+      const pt = pool[i];
+      if (!pt.active) continue;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
       pt.life -= dt;
-      if (pt.life <= 0) G.particles.splice(i, 1);
+      if (pt.life <= 0) pt.active = false;
     }
 
     if (G.state === STATES.PLAYING) {
@@ -844,8 +878,11 @@
       ctx.restore();
     }
 
-    // Particles
-    for (const pt of G.particles) {
+    // Pooled Particles
+    const pool = G.particlePool;
+    for (let i = 0; i < pool.length; i++) {
+      const pt = pool[i];
+      if (!pt.active) continue;
       ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
       ctx.fillStyle = pt.color;
       ctx.beginPath();
@@ -858,8 +895,10 @@
     ctx.fillStyle = "#e6f1ff";
     ctx.font = "600 16px Segoe UI, sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText(`SCORE: ${G.score}`, 32, 46);
-    ctx.fillText(`WAVE: ${G.wave}/${G.maxWaves}`, 190, 46);
+    ctx.fillText(`SCORE: ${G.score}`, 72, 46);
+    ctx.fillText(`WAVE: ${G.wave}/${G.maxWaves}`, 200, 46);
+    ctx.fillStyle = G.energy < 20 ? "#f87171" : "#38bdf8";
+    ctx.fillText(`ENERGY: ${Math.floor(G.energy)}%`, 320, 46);
 
     ctx.textAlign = "center";
     ctx.fillStyle = G.timer <= 15 ? "#f87171" : "#e6f1ff";
