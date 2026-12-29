@@ -33,6 +33,18 @@
     maxIntegrity: 3,
     timer: 75,
     loseReason: "",
+    beamNarrowing: 0.5, // 0.0 (wide) -> 1.0 (narrow/focused)
+    selectedSeal: 0,
+    seals: [
+      { id: "focus", name: "Focus", key: "1", cooldown: 0, maxCooldown: 8, activeTimer: 0, color: "#38bdf8" },
+      { id: "ricochet", name: "Ricochet", key: "2", cooldown: 0, maxCooldown: 10, activeTimer: 0, color: "#a78bfa" },
+      { id: "stasis", name: "Stasis", key: "3", cooldown: 0, maxCooldown: 12, activeTimer: 0, color: "#34d399" },
+    ],
+    history: [],
+    ui: {
+      buttons: [],
+      hoveredId: null,
+    },
 
     // Input state
     keys: Object.create(null),
@@ -80,6 +92,62 @@
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
+  }
+
+  function pointInRect(x, y, r) {
+    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+  }
+
+  function pushHistory() {
+    G.history.push({
+      score: G.score,
+      wave: G.wave,
+      integrity: G.integrity,
+      timer: G.timer,
+      beamNarrowing: G.beamNarrowing,
+      selectedSeal: G.selectedSeal,
+      playerY: G.player.y,
+      playerAngle: G.player.angle,
+      nodes: G.nodes.map((n) => ({ ...n })),
+      seals: G.seals.map((s) => ({ ...s })),
+    });
+    if (G.history.length > 15) G.history.shift();
+  }
+
+  function undoAction() {
+    if (G.state !== STATES.PLAYING && G.state !== STATES.PAUSED) return;
+    const snap = G.history.pop();
+    if (!snap) return;
+    G.score = snap.score;
+    G.wave = snap.wave;
+    G.integrity = snap.integrity;
+    G.timer = snap.timer;
+    G.beamNarrowing = snap.beamNarrowing;
+    G.selectedSeal = snap.selectedSeal;
+    G.player.y = snap.playerY;
+    G.player.angle = snap.playerAngle;
+    G.nodes = snap.nodes.map((n) => ({ ...n }));
+    G.seals = snap.seals.map((s) => ({ ...s }));
+    G.pulses = [];
+    spawnParticles(G.player.x, G.player.y, "#93c5fd", 10, 110);
+  }
+
+  function selectSeal(index) {
+    G.selectedSeal = ((index % G.seals.length) + G.seals.length) % G.seals.length;
+  }
+
+  function activateSeal(index = G.selectedSeal) {
+    if (G.state !== STATES.PLAYING) return;
+    const seal = G.seals[index];
+    if (!seal || seal.cooldown > 0) return;
+    pushHistory();
+    seal.cooldown = seal.maxCooldown;
+    seal.activeTimer = 4.5;
+    spawnParticles(G.player.x, G.player.y, seal.color, 16, 170);
+  }
+
+  function adjustBeamNarrowing(delta) {
+    G.beamNarrowing = clamp(G.beamNarrowing + delta, 0, 1);
   }
 
   function spawnParticles(x, y, color, count, speed = 140) {
@@ -143,6 +211,13 @@
     G.integrity = G.maxIntegrity;
     G.timer = 75;
     G.loseReason = "";
+    G.beamNarrowing = 0.5;
+    G.selectedSeal = 0;
+    for (const s of G.seals) {
+      s.cooldown = 0;
+      s.activeTimer = 0;
+    }
+    G.history = [];
     G.particles = [];
     G.player.x = 190;
     G.player.y = LOGICAL_H * 0.5;
@@ -156,18 +231,23 @@
     if (G.player.pulseCooldown > 0) return;
     G.player.pulseCooldown = 0.22;
 
+    const focusActive = G.seals[0].activeTimer > 0;
+    const ricochetActive = G.seals[1].activeTimer > 0;
+    const speed = (480 + G.beamNarrowing * 220) * (focusActive ? 1.25 : 1);
+    const radius = 8 - G.beamNarrowing * 3.5;
+
     const dirX = Math.cos(G.player.angle);
     const dirY = Math.sin(G.player.angle);
     G.pulses.push({
       x: G.player.x + dirX * 26,
       y: G.player.y + dirY * 26,
-      vx: dirX * 560,
-      vy: dirY * 560,
-      radius: 6,
+      vx: dirX * speed,
+      vy: dirY * speed,
+      radius,
       life: 2.0,
-      bounces: 2,
+      bounces: 2 + (ricochetActive ? 2 : 0),
     });
-    spawnParticles(G.player.x + dirX * 24, G.player.y + dirY * 24, "#38bdf8", 6, 90);
+    spawnParticles(G.player.x + dirX * 24, G.player.y + dirY * 24, focusActive ? "#7dd3fc" : "#38bdf8", 6, 90);
   }
 
   function updateBeamPreview() {
@@ -197,6 +277,18 @@
     const p = G.player;
     p.pulseCooldown = Math.max(0, p.pulseCooldown - dt);
     p.invuln = Math.max(0, p.invuln - dt);
+
+    for (const s of G.seals) {
+      s.cooldown = Math.max(0, s.cooldown - dt);
+      s.activeTimer = Math.max(0, s.activeTimer - dt);
+    }
+
+    if (G.keys["BracketLeft"] || G.keys["Minus"] || G.keys["KeyZ"]) {
+      adjustBeamNarrowing(-0.9 * dt);
+    }
+    if (G.keys["BracketRight"] || G.keys["Equal"] || G.keys["KeyX"]) {
+      adjustBeamNarrowing(0.9 * dt);
+    }
 
     // Movement (W/S or Up/Down, plus optional mouse Y tracking)
     let moveY = 0;
@@ -261,6 +353,7 @@
         const dy = b.y - node.y;
         const r = b.radius + node.radius;
         if (dx * dx + dy * dy <= r * r) {
+          pushHistory();
           node.lit = true;
           node.charge = node.maxCharge;
           G.score += 150 * G.wave;
@@ -276,10 +369,11 @@
     }
 
     // Update hazards
+    const hazardScale = G.seals[2].activeTimer > 0 ? 0.35 : 1;
     for (const h of G.hazards) {
-      h.x += h.vx * dt;
-      h.y += h.vy * dt;
-      h.spin += 2.2 * dt;
+      h.x += h.vx * hazardScale * dt;
+      h.y += h.vy * hazardScale * dt;
+      h.spin += 2.2 * hazardScale * dt;
 
       if (h.x - h.radius < 120) {
         h.x = 120 + h.radius;
@@ -510,7 +604,231 @@
     ctx.fillText(hint, LOGICAL_W * 0.5, LOGICAL_H * 0.5 + 54);
   }
 
+  function rebuildUIButtons() {
+    const btns = [];
+    if (G.state === STATES.PLAYING) {
+      // Seal buttons (bottom-left)
+      G.seals.forEach((seal, idx) => {
+        btns.push({
+          id: `seal-${seal.id}`,
+          x: 24 + idx * 108,
+          y: LOGICAL_H - 52,
+          w: 100,
+          h: 30,
+          label: seal.cooldown > 0 ? `${seal.key}:${seal.name} ${Math.ceil(seal.cooldown)}s` : `${seal.key}:${seal.name}`,
+          selected: G.selectedSeal === idx,
+          active: seal.activeTimer > 0,
+          disabled: seal.cooldown > 0,
+          accent: seal.color,
+          onClick: () => {
+            selectSeal(idx);
+            activateSeal(idx);
+          },
+        });
+      });
+
+      // Beam narrowing buttons (bottom-center)
+      btns.push({
+        id: "beam-widen",
+        x: 372,
+        y: LOGICAL_H - 52,
+        w: 28,
+        h: 30,
+        label: "-",
+        onClick: () => adjustBeamNarrowing(-0.15),
+      });
+      btns.push({
+        id: "beam-narrow",
+        x: 506,
+        y: LOGICAL_H - 52,
+        w: 28,
+        h: 30,
+        label: "+",
+        onClick: () => adjustBeamNarrowing(0.15),
+      });
+
+      // Action buttons (bottom-right)
+      btns.push({
+        id: "undo",
+        x: 564,
+        y: LOGICAL_H - 52,
+        w: 84,
+        h: 30,
+        label: "UNDO (U)",
+        disabled: G.history.length === 0,
+        onClick: undoAction,
+      });
+      btns.push({
+        id: "pause",
+        x: 656,
+        y: LOGICAL_H - 52,
+        w: 88,
+        h: 30,
+        label: "PAUSE (P)",
+        onClick: () => {
+          G.state = STATES.PAUSED;
+        },
+      });
+      btns.push({
+        id: "restart",
+        x: 752,
+        y: LOGICAL_H - 52,
+        w: 96,
+        h: 30,
+        label: "RESTART (R)",
+        onClick: startNewGame,
+      });
+      btns.push({
+        id: "menu",
+        x: 856,
+        y: LOGICAL_H - 52,
+        w: 80,
+        h: 30,
+        label: "MENU (M)",
+        onClick: () => {
+          G.state = STATES.MENU;
+        },
+      });
+    } else if (G.state === STATES.MENU) {
+      btns.push({
+        id: "start",
+        x: LOGICAL_W * 0.5 - 110,
+        y: LOGICAL_H * 0.5 + 88,
+        w: 220,
+        h: 40,
+        label: "START GAME (SPACE)",
+        accent: "#38bdf8",
+        onClick: startNewGame,
+      });
+    } else if (G.state === STATES.PAUSED) {
+      btns.push(
+        {
+          id: "resume",
+          x: LOGICAL_W * 0.5 - 210,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 100,
+          h: 36,
+          label: "RESUME (P)",
+          accent: "#38bdf8",
+          onClick: () => {
+            G.state = STATES.PLAYING;
+          },
+        },
+        {
+          id: "undo",
+          x: LOGICAL_W * 0.5 - 102,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 92,
+          h: 36,
+          label: "UNDO (U)",
+          disabled: G.history.length === 0,
+          onClick: undoAction,
+        },
+        {
+          id: "restart",
+          x: LOGICAL_W * 0.5 - 2,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 108,
+          h: 36,
+          label: "RESTART (R)",
+          onClick: startNewGame,
+        },
+        {
+          id: "menu",
+          x: LOGICAL_W * 0.5 + 114,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 96,
+          h: 36,
+          label: "MENU (M)",
+          onClick: () => {
+            G.state = STATES.MENU;
+          },
+        }
+      );
+    } else if (G.state === STATES.WIN || G.state === STATES.LOSE) {
+      btns.push(
+        {
+          id: "again",
+          x: LOGICAL_W * 0.5 - 148,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 168,
+          h: 38,
+          label: "PLAY AGAIN (SPACE)",
+          accent: "#38bdf8",
+          onClick: startNewGame,
+        },
+        {
+          id: "menu",
+          x: LOGICAL_W * 0.5 + 28,
+          y: LOGICAL_H * 0.5 + 88,
+          w: 120,
+          h: 38,
+          label: "MENU (M)",
+          onClick: () => {
+            G.state = STATES.MENU;
+          },
+        }
+      );
+    }
+
+    for (const b of btns) {
+      b.hovered = !b.disabled && pointInRect(G.mouse.x, G.mouse.y, b);
+    }
+    G.ui.buttons = btns;
+    const hovered = btns.find((b) => b.hovered);
+    G.ui.hoveredId = hovered ? hovered.id : null;
+    canvas.style.cursor = hovered ? "pointer" : "crosshair";
+  }
+
+  function drawButtons() {
+    if (G.state === STATES.PLAYING) {
+      // Beam narrowing gauge between '-' and '+'
+      const gx = 406;
+      const gy = LOGICAL_H - 44;
+      const gw = 94;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillRect(gx, gy, gw, 14);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(gx, gy, gw * G.beamNarrowing, 14);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gx, gy, gw, 14);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "600 11px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`BEAM ${Math.round(G.beamNarrowing * 100)}%`, gx + gw * 0.5, gy - 4);
+    }
+
+    for (const b of G.ui.buttons) {
+      const accent = b.accent || "#60a5fa";
+      ctx.fillStyle = b.disabled
+        ? "rgba(15, 23, 42, 0.45)"
+        : b.hovered
+          ? "rgba(56, 189, 248, 0.28)"
+          : b.active
+            ? "rgba(52, 211, 153, 0.22)"
+            : "rgba(15, 23, 42, 0.82)";
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+
+      ctx.strokeStyle = b.disabled
+        ? "rgba(100, 116, 139, 0.3)"
+        : b.hovered || b.selected
+          ? accent
+          : "rgba(148, 163, 184, 0.4)";
+      ctx.lineWidth = b.hovered || b.selected ? 2 : 1;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+
+      ctx.fillStyle = b.disabled ? "#64748b" : b.hovered ? "#ffffff" : "#e2e8f0";
+      ctx.font = "600 12px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(b.label, b.x + b.w * 0.5, b.y + b.h * 0.5 + 1);
+    }
+    ctx.textBaseline = "alphabetic";
+  }
+
   function render() {
+    rebuildUIButtons();
     ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
     drawGrid();
 
@@ -540,6 +858,8 @@
         "Press SPACE, R, or Click to Retry"
       );
     }
+
+    drawButtons();
   }
 
   function loop(now) {
@@ -559,16 +879,33 @@
 
   // Input listeners
   window.addEventListener("keydown", (e) => {
+    if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+      e.preventDefault();
+    }
     G.keys[e.code] = true;
 
     if (e.code === "Space" && (G.state === STATES.MENU || G.state === STATES.WIN || G.state === STATES.LOSE)) {
-      e.preventDefault();
       startNewGame();
     } else if (e.code === "KeyP" || e.code === "Escape") {
       if (G.state === STATES.PLAYING) G.state = STATES.PAUSED;
       else if (G.state === STATES.PAUSED) G.state = STATES.PLAYING;
-    } else if (e.code === "KeyR" && (G.state === STATES.PAUSED || G.state === STATES.WIN || G.state === STATES.LOSE)) {
+    } else if (e.code === "KeyR" && (G.state === STATES.PLAYING || G.state === STATES.PAUSED || G.state === STATES.WIN || G.state === STATES.LOSE)) {
       startNewGame();
+    } else if (e.code === "KeyM" && G.state !== STATES.MENU) {
+      G.state = STATES.MENU;
+    } else if (e.code === "KeyU" || ((e.ctrlKey || e.metaKey) && e.code === "KeyZ")) {
+      e.preventDefault();
+      undoAction();
+    } else if (e.code === "Digit1") {
+      selectSeal(0);
+    } else if (e.code === "Digit2") {
+      selectSeal(1);
+    } else if (e.code === "Digit3") {
+      selectSeal(2);
+    } else if (e.code === "Tab" && G.state === STATES.PLAYING) {
+      selectSeal(G.selectedSeal + 1);
+    } else if ((e.code === "KeyF" || e.code === "Enter") && G.state === STATES.PLAYING) {
+      activateSeal(G.selectedSeal);
     }
   });
 
@@ -583,15 +920,46 @@
     G.mouse.active = true;
   });
 
-  canvas.addEventListener("mousedown", () => {
-    G.mouse.down = true;
-    if (G.state === STATES.MENU || G.state === STATES.WIN || G.state === STATES.LOSE) {
-      startNewGame();
+  canvas.addEventListener("mousedown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    G.mouse.x = ((e.clientX - rect.left) / rect.width) * LOGICAL_W;
+    G.mouse.y = ((e.clientY - rect.top) / rect.height) * LOGICAL_H;
+
+    const clickedBtn = G.ui.buttons.find((b) => !b.disabled && pointInRect(G.mouse.x, G.mouse.y, b));
+    if (clickedBtn) {
+      clickedBtn.onClick();
+      return;
+    }
+
+    if (e.button === 2 && G.state === STATES.PLAYING) {
+      activateSeal(G.selectedSeal);
+      return;
+    }
+
+    if (e.button === 0) {
+      G.mouse.down = true;
     }
   });
 
-  window.addEventListener("mouseup", () => {
-    G.mouse.down = false;
+  canvas.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+  });
+
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      if (G.state === STATES.PLAYING) {
+        adjustBeamNarrowing(e.deltaY < 0 ? 0.08 : -0.08);
+      }
+    },
+    { passive: false }
+  );
+
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 0) {
+      G.mouse.down = false;
+    }
   });
 
   window.addEventListener("resize", resizeCanvas);
