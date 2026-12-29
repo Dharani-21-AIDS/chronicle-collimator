@@ -17,6 +17,11 @@
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
 
+  const parchmentCanvas = document.createElement("canvas");
+  parchmentCanvas.width = LOGICAL_W;
+  parchmentCanvas.height = LOGICAL_H;
+  const pCtx = parchmentCanvas.getContext("2d");
+
   // Single source of truth for all game state
   const G = {
     state: STATES.MENU,
@@ -440,27 +445,140 @@
     }
   }
 
-  function drawGrid() {
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
-    ctx.lineWidth = 1;
-    const spacing = 48;
-    for (let x = spacing; x < LOGICAL_W; x += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, LOGICAL_H);
-      ctx.stroke();
-    }
-    for (let y = spacing; y < LOGICAL_H; y += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(LOGICAL_W, y);
-      ctx.stroke();
+  function drawFlourish(targetCtx, x, y, scaleX, scaleY) {
+    targetCtx.save();
+    targetCtx.translate(x, y);
+    targetCtx.scale(scaleX, scaleY);
+    targetCtx.strokeStyle = "#c8962e";
+    targetCtx.lineWidth = 1.6;
+    targetCtx.beginPath();
+    targetCtx.moveTo(0, 0);
+    targetCtx.bezierCurveTo(18, -2, 26, 10, 14, 18);
+    targetCtx.bezierCurveTo(6, 23, -2, 14, 6, 8);
+    targetCtx.moveTo(0, 0);
+    targetCtx.bezierCurveTo(-2, 18, 10, 26, 18, 14);
+    targetCtx.stroke();
+
+    targetCtx.fillStyle = "#9b2c2c";
+    targetCtx.beginPath();
+    targetCtx.arc(4, 4, 2.5, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.restore();
+  }
+
+  function buildParchmentBuffer() {
+    // Base aged vellum gradient
+    const bg = pCtx.createRadialGradient(
+      LOGICAL_W * 0.5,
+      LOGICAL_H * 0.5,
+      80,
+      LOGICAL_W * 0.5,
+      LOGICAL_H * 0.5,
+      LOGICAL_W * 0.65
+    );
+    bg.addColorStop(0, "#f3e7cd");
+    bg.addColorStop(0.7, "#e6d2aa");
+    bg.addColorStop(1, "#cbb082");
+    pCtx.fillStyle = bg;
+    pCtx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+    // Subtle organic foxing / tea-stain blotches
+    for (let i = 0; i < 28; i++) {
+      const bx = (Math.sin(i * 78.233) * 0.5 + 0.5) * LOGICAL_W;
+      const by = (Math.cos(i * 45.164) * 0.5 + 0.5) * LOGICAL_H;
+      const br = 24 + ((i * 19) % 55);
+      const stain = pCtx.createRadialGradient(bx, by, 2, bx, by, br);
+      stain.addColorStop(0, "rgba(138, 96, 48, 0.09)");
+      stain.addColorStop(1, "rgba(138, 96, 48, 0)");
+      pCtx.fillStyle = stain;
+      pCtx.beginPath();
+      pCtx.arc(bx, by, br, 0, Math.PI * 2);
+      pCtx.fill();
     }
 
-    // Arena border
-    ctx.strokeStyle = "rgba(110, 210, 255, 0.25)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(16, 20, LOGICAL_W - 32, LOGICAL_H - 40);
+    // Fine parchment grain
+    for (let i = 0; i < 1600; i++) {
+      const gx = ((i * 9301 + 49297) % 233280) / 233280 * LOGICAL_W;
+      const gy = ((i * 49297 + 9301) % 233280) / 233280 * LOGICAL_H;
+      pCtx.fillStyle = i % 2 === 0 ? "rgba(92, 62, 30, 0.05)" : "rgba(255, 250, 235, 0.06)";
+      pCtx.fillRect(gx, gy, 1.5, 1.5);
+    }
+
+    // Ruled margins & scribal lines
+    pCtx.strokeStyle = "rgba(120, 74, 36, 0.25)";
+    pCtx.lineWidth = 1;
+    for (let y = 56; y <= LOGICAL_H - 56; y += 24) {
+      pCtx.beginPath();
+      pCtx.moveTo(22, y);
+      pCtx.lineTo(LOGICAL_W - 22, y);
+      pCtx.stroke();
+    }
+
+    // Double-ruled crimson/sepia margin frame
+    pCtx.strokeStyle = "rgba(145, 42, 36, 0.45)";
+    pCtx.lineWidth = 1.2;
+    pCtx.strokeRect(20, 18, LOGICAL_W - 40, LOGICAL_H - 36);
+    pCtx.strokeRect(26, 24, LOGICAL_W - 52, LOGICAL_H - 48);
+
+    // Golden outer & inner borders
+    const goldGrad = pCtx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+    goldGrad.addColorStop(0, "#b8860b");
+    goldGrad.addColorStop(0.5, "#f5d77f");
+    goldGrad.addColorStop(1, "#a67518");
+    pCtx.strokeStyle = goldGrad;
+    pCtx.lineWidth = 3;
+    pCtx.strokeRect(8, 8, LOGICAL_W - 16, LOGICAL_H - 16);
+    pCtx.lineWidth = 1.2;
+    pCtx.strokeRect(13, 13, LOGICAL_W - 26, LOGICAL_H - 26);
+
+    // Corner decorative flourishes
+    drawFlourish(pCtx, 18, 18, 1, 1);
+    drawFlourish(pCtx, LOGICAL_W - 18, 18, -1, 1);
+    drawFlourish(pCtx, 18, LOGICAL_H - 18, 1, -1);
+    drawFlourish(pCtx, LOGICAL_W - 18, LOGICAL_H - 18, -1, -1);
+
+    // Illuminated drop-cap 'C' in top-left margin
+    pCtx.save();
+    pCtx.fillStyle = "#1e3a5f";
+    pCtx.fillRect(32, 28, 30, 30);
+    pCtx.strokeStyle = "#e6be53";
+    pCtx.lineWidth = 2;
+    pCtx.strokeRect(32, 28, 30, 30);
+    pCtx.fillStyle = "#f7df8d";
+    pCtx.font = "bold 22px Georgia, serif";
+    pCtx.textAlign = "center";
+    pCtx.textBaseline = "middle";
+    pCtx.fillText("C", 47, 44);
+    pCtx.restore();
+  }
+
+  function drawGrid() {
+    ctx.drawImage(parchmentCanvas, 0, 0);
+
+    // Translucent dark-inked astrolabe panel inside the ruled arena so gameplay stays crisp
+    ctx.fillStyle = "rgba(12, 18, 32, 0.78)";
+    ctx.fillRect(28, 26, LOGICAL_W - 56, LOGICAL_H - 52);
+
+    ctx.strokeStyle = "rgba(230, 190, 83, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(28, 26, LOGICAL_W - 56, LOGICAL_H - 52);
+
+    // Subtle astrolabe grid lines
+    ctx.strokeStyle = "rgba(230, 190, 83, 0.08)";
+    ctx.lineWidth = 1;
+    const spacing = 48;
+    for (let x = spacing; x < LOGICAL_W - 28; x += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(x, 26);
+      ctx.lineTo(x, LOGICAL_H - 26);
+      ctx.stroke();
+    }
+    for (let y = spacing; y < LOGICAL_H - 26; y += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(28, y);
+      ctx.lineTo(LOGICAL_W - 28, y);
+      ctx.stroke();
+    }
   }
 
   function drawGameplay() {
@@ -965,6 +1083,7 @@
   window.addEventListener("resize", resizeCanvas);
 
   // Initialize
+  buildParchmentBuffer();
   resizeCanvas();
   requestAnimationFrame(loop);
 })();
