@@ -5,6 +5,20 @@
   const LOGICAL_H = 540;
   const FIXED_DT = 1 / 60;
   const MAX_ACCUM = 0.25;
+  const GRID_COLS = 24;
+  const GRID_ROWS = 13;
+  const CELL_SIZE = 36;
+  const GRID_OX = (LOGICAL_W - GRID_COLS * CELL_SIZE) * 0.5;
+  const GRID_OY = (LOGICAL_H - GRID_ROWS * CELL_SIZE) * 0.5;
+
+  const CELL_TYPES = Object.freeze({
+    EMPTY: "EMPTY",
+    EMITTER: "EMITTER",
+    SEAL: "SEAL",
+    CONVEYOR: "CONVEYOR",
+    APERTURE: "APERTURE",
+    BLOCKER: "BLOCKER",
+  });
 
   const STATES = Object.freeze({
     MENU: "MENU",
@@ -80,6 +94,11 @@
     },
 
     // Active entities
+    level: {
+      cols: GRID_COLS,
+      rows: GRID_ROWS,
+      cells: [],
+    },
     pulses: [],
     nodes: [],
     hazards: [],
@@ -172,7 +191,67 @@
     }
   }
 
+  function buildLevelGrid(wave) {
+    const cells = [];
+    for (let r = 0; r < GRID_ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < GRID_COLS; c++) {
+        row.push({ type: CELL_TYPES.EMPTY, dir: 0, lit: false });
+      }
+      cells.push(row);
+    }
+
+    // Emitter on left-center
+    cells[6][1] = { type: CELL_TYPES.EMITTER, dir: 0, lit: true };
+
+    // Blockers
+    const blockers = [
+      [2, 9],
+      [3, 9],
+      [9, 9],
+      [10, 9],
+      [5, 15],
+      [7, 15],
+    ];
+    if (wave >= 2) blockers.push([4, 12], [8, 12]);
+    if (wave >= 3) blockers.push([1, 18], [11, 18]);
+    for (const [r, c] of blockers) {
+      cells[r][c].type = CELL_TYPES.BLOCKER;
+    }
+
+    // Apertures
+    const apertures = [
+      [6, 8],
+      [3, 14],
+      [9, 14],
+    ];
+    for (const [r, c] of apertures) {
+      cells[r][c].type = CELL_TYPES.APERTURE;
+    }
+
+    // Conveyors (dir: 0=R, 1=D, 2=L, 3=U)
+    for (let c = 10; c <= 13; c++) {
+      cells[4][c] = { type: CELL_TYPES.CONVEYOR, dir: 0, lit: false };
+      cells[8][c] = { type: CELL_TYPES.CONVEYOR, dir: 2, lit: false };
+    }
+
+    // Seals
+    const seals = [
+      [2, 20],
+      [6, 21],
+      [10, 20],
+    ];
+    if (wave >= 2) seals.push([4, 18]);
+    if (wave >= 3) seals.push([8, 18]);
+    for (const [r, c] of seals) {
+      cells[r][c].type = CELL_TYPES.SEAL;
+    }
+
+    G.level.cells = cells;
+  }
+
   function setupWave(wave) {
+    buildLevelGrid(wave);
     G.nodes = [];
     G.hazards = [];
     G.pulses = [];
@@ -581,7 +660,94 @@
     }
   }
 
+  function drawLevelGrid() {
+    const cells = G.level.cells;
+    if (!cells || cells.length === 0) return;
+
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = cells[r][c];
+        const x = GRID_OX + c * CELL_SIZE;
+        const y = GRID_OY + r * CELL_SIZE;
+        const cx = x + CELL_SIZE * 0.5;
+        const cy = y + CELL_SIZE * 0.5;
+
+        // Subtle empty cell border
+        ctx.strokeStyle = "rgba(230, 190, 83, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, CELL_SIZE, CELL_SIZE);
+
+        if (cell.type === CELL_TYPES.EMITTER) {
+          ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+          ctx.fillRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+          ctx.fillStyle = "#e0f2fe";
+          ctx.beginPath();
+          ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(cx + 4, cy - 3, 10, 6);
+        } else if (cell.type === CELL_TYPES.SEAL) {
+          ctx.strokeStyle = cell.lit ? "#34d399" : "#f59e0b";
+          ctx.fillStyle = cell.lit ? "rgba(52, 211, 153, 0.2)" : "rgba(245, 158, 11, 0.16)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 7);
+          ctx.lineTo(cx + 7, cy);
+          ctx.lineTo(cx, cy + 7);
+          ctx.lineTo(cx - 7, cy);
+          ctx.closePath();
+          ctx.stroke();
+        } else if (cell.type === CELL_TYPES.CONVEYOR) {
+          ctx.fillStyle = "rgba(167, 139, 250, 0.14)";
+          ctx.fillRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate((cell.dir * Math.PI) / 2);
+          const shift = ((G.time * 24) % 10) - 5;
+          ctx.strokeStyle = "#a78bfa";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-6 + shift, -6);
+          ctx.lineTo(2 + shift, 0);
+          ctx.lineTo(-6 + shift, 6);
+          ctx.stroke();
+          ctx.restore();
+        } else if (cell.type === CELL_TYPES.APERTURE) {
+          ctx.strokeStyle = "#fbbf24";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = "#7dd3fc";
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (cell.type === CELL_TYPES.BLOCKER) {
+          ctx.fillStyle = "rgba(51, 65, 85, 0.9)";
+          ctx.fillRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+          ctx.beginPath();
+          ctx.moveTo(x + 6, y + 6);
+          ctx.lineTo(x + CELL_SIZE - 6, y + CELL_SIZE - 6);
+          ctx.moveTo(x + CELL_SIZE - 6, y + 6);
+          ctx.lineTo(x + 6, y + CELL_SIZE - 6);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
   function drawGameplay() {
+    drawLevelGrid();
     // Beam guide
     ctx.save();
     ctx.setLineDash([6, 8]);
